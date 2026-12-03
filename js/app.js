@@ -513,9 +513,10 @@ function renderMenu() {
 
 function renderMembers() {
   const rows = state.members.map(member =>
-    `<tr><td><input aria-label="Member name" data-member-name="${escapeHtml(member.id)}" maxlength="120" value="${escapeHtml(member.name)}"></td></tr>`
+    `<tr><td><input aria-label="Member name" data-member-name="${escapeHtml(member.id)}" maxlength="120" value="${escapeHtml(member.name)}"></td><td><button class="btn d sm" data-action="delete-member" data-id="${escapeHtml(member.id)}">Delete member</button></td></tr>`
   );
-  return `<div class="card"><h2>Member profiles</h2><p class="mu">Rename the six existing members here. Member slots cannot be added or deleted, so approved accounts stay linked to these members.</p><span class="notice ${state.noticeType}" role="status">${escapeHtml(state.notice)}</span>${table(['Member'], rows)}</div>`;
+  return `<div class="card menu-add-card"><h2>Add a member</h2><div class="row"><label>Member name<input id="new-member-name" maxlength="120" placeholder="Enter member name"></label><button class="btn" data-action="add-member">＋ Add member</button></div><p class="mu">New members can be selected for food entries and account assignments.</p></div>
+    <div class="card"><h2>Member profiles</h2><p class="mu">Rename or delete members. A member with an approved account, food entries, or payments cannot be deleted.</p><span class="notice ${state.noticeType}" role="status">${escapeHtml(state.notice)}</span>${table(['Member', ''], rows)}</div>`;
 }
 
 function renderProfile() {
@@ -995,8 +996,46 @@ async function deleteMenuItem(id) {
 async function saveMemberName(input) {
   const name = input.value.trim();
   if (!name || name.length > 120) throw new Error('Member names must be 1–120 characters.');
+  if (state.members.some(member =>
+    member.id !== input.dataset.memberName &&
+    member.name.trim().toLowerCase() === name.toLowerCase()
+  )) {
+    throw new Error('A member with this name already exists.');
+  }
   const result = await supabase.from('members').update({ name }).eq('id', input.dataset.memberName);
   requireResult(result, 'Saving the member name');
+}
+
+async function addMember(name) {
+  const cleanName = String(name || '').trim();
+  if (!cleanName || cleanName.length > 120) {
+    throw new Error('Member names must be 1–120 characters.');
+  }
+  if (state.members.some(member =>
+    member.name.trim().toLowerCase() === cleanName.toLowerCase()
+  )) {
+    throw new Error('A member with this name already exists.');
+  }
+  const result = await supabase.from('members').insert({ name: cleanName });
+  requireResult(result, 'Adding the member');
+}
+
+async function deleteMember(id) {
+  const member = selectedMember(id);
+  if (!member) throw new Error('This member no longer exists.');
+  if (state.accessRequests.some(request =>
+    request.status === 'approved' && request.member_id === id
+  )) {
+    throw new Error('This member has an approved account. Reject or reassign that account before deleting the member.');
+  }
+  if (state.entries.some(entry => entry.memberId === id)) {
+    throw new Error('This member has food entries and cannot be deleted.');
+  }
+  if (state.payments.some(payment => payment.memberId === id)) {
+    throw new Error('This member has payments and cannot be deleted.');
+  }
+  const result = await supabase.from('members').delete().eq('id', id);
+  requireResult(result, 'Deleting the member');
 }
 
 async function addPayment() {
@@ -1159,7 +1198,7 @@ async function perform(action, id, memberId) {
   if (state.busy) return;
   const ownerActions = new Set([
     'add-entry', 'save-entry', 'delete-food-item', 'delete-food-entry', 'edit-entry', 'add-menu',
-    'toggle-menu', 'delete-menu',
+    'toggle-menu', 'delete-menu', 'add-member', 'delete-member',
     'add-payment', 'delete-payment', 'approve-request', 'reject-request'
   ]);
   if (ownerActions.has(action) && !state.isOwner) {
@@ -1182,6 +1221,9 @@ async function perform(action, id, memberId) {
   const menuItemInput = action === 'add-menu'
     ? { name: $('#new-menu-name')?.value || '', price: $('#new-menu-price')?.value || '' }
     : null;
+  const memberNameInput = action === 'add-member'
+    ? $('#new-member-name')?.value || ''
+    : '';
   state.busy = true;
   state.notice = '';
   render();
@@ -1210,6 +1252,13 @@ async function perform(action, id, memberId) {
     } else if (action === 'add-menu') await addMenuItem(menuItemInput.name, menuItemInput.price);
     else if (action === 'toggle-menu') await toggleMenuItem(id);
     else if (action === 'delete-menu') notice = await deleteMenuItem(id) || '';
+    else if (action === 'add-member') await addMember(memberNameInput);
+    else if (action === 'delete-member') {
+      const member = selectedMember(id);
+      if (!member) throw new Error('This member no longer exists.');
+      if (!window.confirm(`Delete member "${member.name}"? This cannot be undone.`)) return;
+      await deleteMember(id);
+    }
     else if (action === 'add-payment') await addPayment();
     else if (action === 'delete-payment') {
       if (!window.confirm('Remove this payment?')) return;
@@ -1234,6 +1283,8 @@ async function perform(action, id, memberId) {
       'delete-food-entry': 'Meal entry and its food items deleted.',
       'add-menu': 'Menu item added.',
       'toggle-menu': 'Menu item status updated.',
+      'add-member': 'Member added.',
+      'delete-member': 'Member deleted.',
       'add-payment': 'Payment added.',
       'delete-payment': 'Payment removed.',
       'approve-request': 'Account approved and assigned to a member.',

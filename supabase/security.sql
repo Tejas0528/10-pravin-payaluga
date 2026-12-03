@@ -70,7 +70,7 @@ revoke all on table public.food_entry_items from public, anon;
 revoke all on table public.payments from public, anon;
 
 grant select, insert, update on table public.member_access_requests to authenticated;
-grant select, update on table public.members to authenticated;
+grant select, insert, update, delete on table public.members to authenticated;
 grant select, insert, update, delete on table public.menu_items to authenticated;
 grant select, insert, update, delete on table public.food_entries to authenticated;
 grant select, insert, update, delete on table public.food_entry_items to authenticated;
